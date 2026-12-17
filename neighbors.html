@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>One parallel step</title>
+<style>
+body{font:14px/1.5 var(--font-sans,system-ui);color:var(--foreground,CanvasText);max-width:780px;margin:12px auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border,#8886);padding:6px 10px;border-radius:7px;cursor:pointer}
+#grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:12px 0;text-align:center}
+#grid>*{padding:5px 0;font:13px var(--font-mono,monospace)}
+.read{background:color-mix(in srgb,var(--chart-1,teal) 17%,transparent)}
+.write,button[aria-pressed=true]{background:color-mix(in srgb,var(--chart-2,orange) 25%,transparent)}
+#grid span{border-radius:6px}#grid .arrow{font-size:18px;padding:0}
+p{margin:8px 0}small{font-size:12px}
+</style>
+<header><b id="step"></b><small>Phase offsets in degrees · ring of 6</small></header>
+<p>Pick a thread to trace its reads from A.</p>
+<div id="grid"></div>
+<p id="detail" aria-live="polite"></p>
+<footer><button id="reset">Reset</button><button id="advance">Swap A and B →</button></footer>
+<script>
+const $=id=>document.getElementById(id);
+let a,b,i,t;
+function reset(){a=[0,0,80,0,0,0];i=2;t=0;draw()}
+const fmt=x=>+x.toFixed(2)+'°';
+function draw(){
+ const l=(i+5)%6,r=(i+1)%6;
+ b=a.map((x,j)=>.5*x+.25*(a[(j+5)%6]+a[(j+1)%6]));
+ $('step').textContent='Dispatch '+(t+1);
+ const row=f=>a.map((_,j)=>f(j)).join('');
+ $('grid').innerHTML=row(j=>'<button aria-label="Thread '+j+'" aria-pressed="'+(j===i)+'">'+j+'</button>')+
+ row(j=>'<span class="'+([l,i,r].includes(j)?'read':'')+'">'+fmt(a[j])+'</span>')+
+ row(j=>'<span class="arrow">'+(j===i?'↓':j===l?(i===0?'↶':'↘'):j===r?(i===5?'↷':'↙'):'·')+'</span>')+
+ row(j=>'<span class="'+(j===i?'write':'')+'">'+fmt(b[j])+'</span>');
+ $('grid').querySelectorAll('button').forEach((el,j)=>el.onclick=()=>{i=j;draw();$('grid').children[j].focus({preventScroll:true})});
+ $('detail').textContent='B['+i+'] ≈ ¼ × '+fmt(a[l])+' + ½ × '+fmt(a[i])+' + ¼ × '+fmt(a[r])+' = '+fmt(b[i])+'. All six outputs use the same old snapshot.';
+}
+$('reset').onclick=reset;$('advance').onclick=()=>{a=b;t++;draw()};reset();
+</script></html>

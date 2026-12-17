@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rebuild a note · GPU Audio Lab</title>
+<style>
+:root{--ink:var(--foreground,CanvasText);--a:var(--chart-1,#008e85);--b:var(--chart-2,#d67425);--line:var(--border,#8885)}
+body{font:14px/1.45 var(--font-sans,system-ui);color:var(--ink);max-width:780px;margin:12px auto}
+header,section,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,section{justify-content:space-between}
+button,select{font:inherit;color:inherit;background:var(--card,Canvas);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button[aria-pressed=true]{border-color:var(--a)}
+canvas{display:block;width:100%;height:134px}
+section{margin-top:16px}small,output{font:12px var(--font-mono,monospace)}
+input{accent-color:var(--a)}input[type=range]{min-width:90px;flex:1;margin:0}
+footer{margin:12px 0}p{margin:8px 0 0}#tip{border-left:3px solid var(--a);padding-left:12px}
+</style>
+<header><label>Source <select id="src"><option>Bright buzz</option><option>Hollow reed</option><option>Pure sine</option></select></label><button id="play" aria-pressed="false">▶ Listen</button></header>
+<section><b>Waveform · 480 samples</b><small>200 Hz · two cycles</small></section>
+<canvas id="wave" aria-label="Dashed source and solid reconstruction over ten milliseconds"></canvas>
+<header><span>┄ Original</span><span style="color:var(--a)">━ Rebuilt sound</span><output id="error"></output></header>
+<section><b>Fourier magnitudes · Hz</b><small>Relative amplitude</small></section>
+<canvas id="bars" aria-label="Measured amplitudes at the first eight harmonics, filled when included"></canvas>
+<footer><label for="count">Keep harmonics</label><input id="count" type="range" min="1" max="8" value="3"><output id="n"></output></footer>
+<footer><label><input id="flip" type="checkbox"> Flip the phase of 600 Hz by 180°</label></footer>
+<p id="tip" aria-live="polite"></p>
+<script>
+const $=id=>document.getElementById(id), tau=Math.PI*2, N=480;
+const list=(n,f)=>Array.from({length:n},(_,i)=>f(i));
+const sum=a=>a.reduce((x,y)=>x+y,0);
+const angle=(i,k)=>tau*i*2*(k+1)/N;
+function model(preset,count,flip){
+ const weights=list(8,k=>preset===2?+(k===0):preset===1&&k%2?0:1/(k+1));
+ const source=list(N,i=>sum(weights.map((w,k)=>w*Math.sin(angle(i,k)))));
+ // Project the samples onto two references a quarter cycle apart.
+ const bins=list(8,k=>{
+  const project=fn=>2/N*sum(source.map((v,i)=>v*fn(angle(i,k))));
+  const s=project(Math.sin),c=project(Math.cos);
+  return {s,c,amp:Math.hypot(s,c)};
+ });
+ const rebuilt=list(N,i=>sum(bins.slice(0,count).map(({s,c},k)=>{
+  const a=angle(i,k);
+  return (flip&&k===2?-1:1)*(s*Math.sin(a)+c*Math.cos(a));
+ })));
+ return {source,bins,rebuilt};
+}
+let ctx,gain,loop,data;
+function sound(){
+ if(!ctx)return;
+ const t=ctx.currentTime;
+ if(loop){gain.gain.setTargetAtTime(0,t,.005);loop.stop(t+.04);loop=null}
+ if($('play').ariaPressed!=='true')return;
+ const buffer=ctx.createBuffer(1,N,48000);
+ buffer.copyToChannel(Float32Array.from(data.rebuilt,x=>x*.09),0);
+ loop=ctx.createBufferSource();loop.buffer=buffer;loop.loop=true;
+ gain=ctx.createGain();gain.gain.value=0;gain.gain.setTargetAtTime(1,t,.005);
+ loop.connect(gain).connect(ctx.destination);loop.start(t);
+}
+$('play').onclick=async function(){
+ try{ctx??=new AudioContext();await ctx.resume();
+ this.ariaPressed=String(this.ariaPressed!=='true');
+ this.textContent=this.ariaPressed==='true'?'■ Stop':'▶ Listen';sound()}
+ catch{this.textContent='Open locally for sound'}
+};
+function plot(id){
+ const el=$(id),w=el.clientWidth,d=devicePixelRatio;
+ el.width=w*d;el.height=134*d;
+ const g=el.getContext('2d');g.scale(d,d);g.font='11px monospace';
+ const ink=getComputedStyle(document.body).color,a=getComputedStyle($('count')).accentColor;
+ g.fillStyle=ink;g.strokeStyle=ink;
+ return {g,w,ink,a};
+}
+function draw(){
+ const {source,bins,rebuilt}=data;
+ const count=+$('count').value;
+ const {g,w,ink,a}=plot('wave');
+ g.globalAlpha=.16;
+ for(let i=0;i<=10;i++)g.fillRect(i*w/10,0,1,110);
+ g.fillRect(0,55,w,1);g.globalAlpha=1;
+ for(let i=0;i<=10;i+=5){g.textAlign=i===0?'left':i===10?'right':'center';g.fillText(i+' ms',w*i/10,127)}
+ for(const x of [source,rebuilt]){
+  const orig=x===source;
+  g.setLineDash(orig?[4,4]:[]);g.strokeStyle=orig?ink:a;g.lineWidth=orig?1.5:2.4;
+  g.beginPath();for(let i=0;i<=N;i++)g.lineTo(w*i/N,55-23*x[i%N]);g.stroke();
+ }
+ const b=plot('bars'),h=b.g,u=b.w/8;h.textAlign='center';
+ bins.forEach(({amp},k)=>{
+  const x=(k+.5)*u;
+  h.fillStyle=k<count?b.a:b.ink;h.globalAlpha=k<count?1:.24;
+  h.fillRect(x-u*.27,106-amp*82,u*.54,amp*82);
+  h.globalAlpha=1;h.fillStyle=b.ink;
+  h.fillText(amp.toFixed(2),x,98-amp*82);h.fillText(200*(k+1),x,124)
+ });
+}
+function update(){
+ const n=+$('count').value,p=$('src').selectedIndex;
+ $('flip').disabled=n<3||p===2;
+ if($('flip').disabled)$('flip').checked=false;
+ const flip=$('flip').checked;
+ data=model(p,n,flip);
+ $('n').textContent='1–'+n+' / 8';
+ const rms=Math.sqrt(sum(data.source.map((v,i)=>(v-data.rebuilt[i])**2))/N);
+ $('error').textContent='RMS error '+rms.toFixed(3);
+ $('tip').textContent=flip?'The 600 Hz wave now pushes down where it pushed up. Its bar stays the same height.':p===2?'One sine is enough. Adding the other seven bins changes nothing.':n===8?'Exact match to rounding precision. Now flip the phase and watch the waveform.':p===1?'Try moving from 3 to 4. This source has no 800 Hz component.':'Slide from 1 to 8 while listening. The buzz gets brighter while the cycle stays 5 ms long.';
+ draw();sound();
+}
+for(const id of ['src','count','flip'])$(id).oninput=update;
+update();window.onresize=draw;
+</script></html>
